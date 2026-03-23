@@ -1,4 +1,4 @@
 interface:
   display_name: "Git Manager"
-  short_description: "Safe workflows for branch, commit, merge, and rebase tasks."
-  default_prompt: "Use $git-manager to execute safe branch, commit, rebase, and merge workflows."
+  short_description: "Enforce Git conventions and safely manage branch, commit, merge, and PR workflows for LabFox."
+  default_prompt: "Use $git-manager to execute safe, convention-compliant Git workflows including branching, committing, syncing, and PR preparation."

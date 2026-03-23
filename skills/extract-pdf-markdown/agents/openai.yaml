@@ -1,4 +1,4 @@
 interface:
   display_name: "Extract PDF Markdown"
-  short_description: "Convert PDFs/images to Markdown + JSON with OCR fallback"
-  default_prompt: "Extract this PDF into clean Markdown and structured JSON, preserving headings, tables, and formulas."
+  short_description: "Project/meeting-based extraction with centralized PDF library"
+  default_prompt: "Extract this PDF into clean Markdown, store outputs by project/meeting, and keep the source PDF in a centralized deduplicated library."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Update Log Generator"
+  short_description: "Git 히스토리 기반 업데이트 로그 생성"
+  default_prompt: "최근 Git 커밋과 코드 변경사항을 분석하여 구조화된 업데이트 로그를 생성해주세요."

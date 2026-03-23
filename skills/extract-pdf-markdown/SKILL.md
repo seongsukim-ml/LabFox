@@ -9,6 +9,7 @@ description: Convert PDFs and document images into Markdown and structured extra
 
 Run a consistent, repeatable PDF extraction workflow built around `mineru`.
 Produce clean Markdown and structured artifacts while choosing the right backend for hardware and quality constraints.
+Manage outputs by `project/meeting` subdirectories while keeping input PDFs in one centralized library.
 
 ## Workflow Decision Tree
 
@@ -24,26 +25,55 @@ Produce clean Markdown and structured artifacts while choosing the right backend
 
 ## Run Extraction
 
-Use the helper script for consistent command shape and error handling:
+Use the managed helper script for project/meeting organization:
 
 ```bash
-bash scripts/run_extract.sh <input_path> <output_dir> [backend] [method] [url]
+bash scripts/run_extract_managed.sh \
+  --input <pdf_path> \
+  --workspace <workspace_root> \
+  --project <project_name> \
+  --meeting <meeting_name> \
+  [--backend <backend>] \
+  [--method <method>] \
+  [--url <server_url>]
 ```
 
 Examples:
 
 ```bash
-# CPU-safe default
-bash scripts/run_extract.sh ./docs/paper.pdf ./out pipeline auto
+# Project/meeting managed extraction (CPU-safe)
+bash scripts/run_extract_managed.sh \
+  --input ./docs/kickoff.pdf \
+  --workspace ./knowledge \
+  --project "labfox" \
+  --meeting "kickoff" \
+  --backend pipeline \
+  --method auto
 
 # Better quality on local acceleration hardware
-bash scripts/run_extract.sh ./docs/paper.pdf ./out hybrid-auto-engine auto
-
-# Force OCR for scanned docs
-bash scripts/run_extract.sh ./docs/scan.pdf ./out pipeline ocr
+bash scripts/run_extract_managed.sh \
+  --input ./docs/spec.pdf \
+  --workspace ./knowledge \
+  --project "labfox" \
+  --meeting "spec-review" \
+  --backend hybrid-auto-engine \
+  --method auto
 
 # Remote server mode
-bash scripts/run_extract.sh ./docs/paper.pdf ./out hybrid-http-client auto http://127.0.0.1:30000
+bash scripts/run_extract_managed.sh \
+  --input ./docs/design.pdf \
+  --workspace ./knowledge \
+  --project "labfox" \
+  --meeting "design-review" \
+  --backend hybrid-http-client \
+  --method auto \
+  --url http://127.0.0.1:30000
+```
+
+Low-level direct run (no directory policy):
+
+```bash
+bash scripts/run_extract.sh <input_path> <output_dir> [backend] [method] [url]
 ```
 
 ## Validate Results
@@ -72,7 +102,22 @@ export MINERU_MODEL_SOURCE=modelscope
 
 - If memory is tight, use `pipeline` backend and reduce pages.
 
+## Directory Policy
+
+- Centralized PDF library:
+  - Default: `<workspace_root>/_pdf_library`
+  - File naming: `<sha256>__<normalized-name>.pdf` (de-dup by content hash)
+- Extraction output:
+  - `<workspace_root>/projects/<project>/meetings/<meeting>/<YYYY-MM-DD>/<run-tag>/extracted/`
+- Traceability files per run:
+  - `source.pdf` symlink to centralized PDF
+  - `run-info.txt` metadata snapshot
+
+For full details, read `references/directory-layout.md`.
+
 ## Resources
 
 - Script: `scripts/run_extract.sh`
+- Script: `scripts/run_extract_managed.sh`
 - Backend guide: `references/backend-selection.md`
+- Layout guide: `references/directory-layout.md`
