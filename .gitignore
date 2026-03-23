@@ -40,3 +40,6 @@ personal/
 notes-private/
 tmp/
 .cache/
+
+# Claude worktrees (embedded git repos)
+.claude/worktrees/
