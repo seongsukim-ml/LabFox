@@ -1,0 +1,1 @@
+Read and follow the skill instructions in skills/git-manager/SKILL.md to enforce Git conventions and safely manage the LabFox repository. Apply the defined workflow for branching, staging, committing, merging, and PR preparation.

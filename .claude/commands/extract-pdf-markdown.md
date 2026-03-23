@@ -1,0 +1,1 @@
+Read and follow the skill instructions in skills/extract-pdf-markdown/SKILL.md to convert PDFs and document images into Markdown using the MinerU CLI. Follow the workflow defined in the skill for parsing, OCR, table/formula preservation, and batch processing.

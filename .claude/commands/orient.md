@@ -1,0 +1,1 @@
+Read and follow the skill instructions in skills/orient/SKILL.md to orient yourself in the LabFox codebase. Walk through the project structure, architecture, key files, conventions, and common workflows. Present the orientation checklist and confirm understanding of each item.

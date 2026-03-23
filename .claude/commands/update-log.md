@@ -1,0 +1,1 @@
+Read and follow the skill instructions in skills/update-log/SKILL.md to generate update logs from Git history and manage CHANGELOG.md releases. Analyze commit history and code diffs to produce change summaries and release notes.
