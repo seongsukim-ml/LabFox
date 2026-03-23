@@ -1,0 +1,37 @@
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Manrope:wght@400;500;700&display=swap');
+
+:root {
+  --paper: #efe9db;
+  --ink-strong: #201b16;
+  --ink-muted: #5f5750;
+  --line-soft: #d5c9b5;
+  --accent: #ff7a33;
+  --accent-soft: #ffc163;
+  --font-sans: 'Manrope', 'Segoe UI', sans-serif;
+  --font-serif: 'Fraunces', Georgia, serif;
+
+  font-family: var(--font-sans);
+  line-height: 1.4;
+  font-weight: 500;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--ink-strong);
+  background:
+    radial-gradient(circle at 10% 8%, #fff2d8 0, transparent 32%),
+    radial-gradient(circle at 90% 4%, #d9efe7 0, transparent 28%),
+    linear-gradient(180deg, #f8f4ea 0, #efe9db 100%);
+}
+
+#root {
+  min-height: 100vh;
+}

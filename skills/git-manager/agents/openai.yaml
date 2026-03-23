@@ -1,0 +1,4 @@
+interface:
+  display_name: "Git Manager"
+  short_description: "Safe workflows for branch, commit, merge, and rebase tasks."
+  default_prompt: "Use $git-manager to execute safe branch, commit, rebase, and merge workflows."
