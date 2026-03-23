@@ -1,15 +1,52 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import cors from 'cors'
 import express from 'express'
+import multer from 'multer'
 import { load } from 'cheerio'
 
 const app = express()
 const port = Number(process.env.PORT ?? 8787)
 const projectRoot = path.resolve(process.cwd())
+const dataDir = path.join(projectRoot, 'data', 'projects')
+const mediaDir = path.join(projectRoot, 'data', 'media')
+const papersDir = path.join(projectRoot, 'data', 'papers')
 
 app.use(cors())
 app.use(express.json({ limit: '10mb' }))
+
+// Ensure data directories exist
+fs.mkdirSync(dataDir, { recursive: true })
+fs.mkdirSync(mediaDir, { recursive: true })
+fs.mkdirSync(papersDir, { recursive: true })
+
+// Multer config for image uploads
+const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']
+const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination(req, _file, cb) {
+      const projectMediaDir = path.join(mediaDir, req.params.id)
+      fs.mkdirSync(projectMediaDir, { recursive: true })
+      cb(null, projectMediaDir)
+    },
+    filename(_req, file, cb) {
+      const ext = path.extname(file.originalname)
+      const name = `${crypto.randomUUID()}${ext}`
+      cb(null, name)
+    },
+  }),
+  limits: { fileSize: MAX_FILE_SIZE },
+  fileFilter(_req, file, cb) {
+    if (ALLOWED_MIME.includes(file.mimetype)) {
+      cb(null, true)
+    } else {
+      cb(new Error('Only image files (PNG, JPEG, GIF, WebP, SVG) are allowed.'))
+    }
+  },
+})
 
 const MAIN_ID_PATTERN = /^(?:arxiv:)?(\d{4}\.\d{4,5}(?:v\d+)?)$/i
 const URL_ID_PATTERN =
@@ -93,24 +130,134 @@ function parseNumber(value) {
   return Number.isFinite(numeric) ? numeric : null
 }
 
-function parseTitleFromAtom(xml) {
-  const matches = [...xml.matchAll(/<title>([\s\S]*?)<\/title>/gi)]
-  if (matches.length < 2) return null
-  return cleanCell(matches[1][1])
+async function fetchArxivTitle(arxivId) {
+  const meta = await fetchArxivMetadata(arxivId)
+  return meta ? meta.title : null
 }
 
-async function fetchArxivTitle(arxivId) {
+async function fetchArxivMetadata(arxivId) {
   const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`
   const response = await fetch(url, {
-    headers: {
-      'user-agent': 'LabFox/0.1',
-    },
+    headers: { 'user-agent': 'LabFox/0.1' },
   })
 
   if (!response.ok) return null
 
   const xml = await response.text()
-  return parseTitleFromAtom(xml)
+  const $ = load(xml, { xml: true })
+  const entry = $('entry').first()
+  if (!entry.length) return null
+
+  const title = cleanCell(entry.find('title').first().text())
+  if (!title) return null
+
+  const authors = []
+  entry.find('author name').each((_, el) => {
+    authors.push($(el).text().trim())
+  })
+
+  const categories = []
+  entry.find('category').each((_, el) => {
+    const term = $(el).attr('term')
+    if (term) categories.push(term)
+  })
+
+  return {
+    title,
+    authors,
+    abstract: cleanCell(entry.find('summary').first().text()),
+    publishedDate: entry.find('published').first().text().trim() || null,
+    updatedDate: entry.find('updated').first().text().trim() || null,
+    categories,
+    doi: entry.find('arxiv\\:doi, doi').text().trim() || null,
+    pdfUrl: `https://arxiv.org/pdf/${arxivId}`,
+  }
+}
+
+// --- Paper storage helpers ---
+
+const papersIndexPath = path.join(papersDir, '_index.json')
+
+function readPapersIndex() {
+  if (!fs.existsSync(papersIndexPath)) return []
+  return JSON.parse(fs.readFileSync(papersIndexPath, 'utf8'))
+}
+
+function writePapersIndex(index) {
+  fs.writeFileSync(papersIndexPath, JSON.stringify(index, null, 2), 'utf8')
+}
+
+function readPaper(id) {
+  const filePath = path.join(papersDir, `${id.replace(/\//g, '_')}.json`)
+  if (!fs.existsSync(filePath)) return null
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+}
+
+function writePaper(paper) {
+  const filePath = path.join(papersDir, `${paper.id.replace(/\//g, '_')}.json`)
+  fs.writeFileSync(filePath, JSON.stringify(paper, null, 2), 'utf8')
+
+  // Update index
+  const index = readPapersIndex()
+  const existing = index.findIndex((p) => p.id === paper.id)
+  const entry = {
+    id: paper.id,
+    title: paper.title,
+    authors: paper.authors,
+    tags: paper.tags,
+    readStatus: paper.readStatus,
+    rating: paper.rating,
+    categories: paper.categories,
+    publishedDate: paper.publishedDate,
+    createdAt: paper.createdAt,
+    updatedAt: paper.updatedAt,
+  }
+  if (existing >= 0) {
+    index[existing] = entry
+  } else {
+    index.push(entry)
+  }
+  writePapersIndex(index)
+}
+
+function deletePaperFile(id) {
+  const filePath = path.join(papersDir, `${id.replace(/\//g, '_')}.json`)
+  if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+
+  const index = readPapersIndex()
+  const filtered = index.filter((p) => p.id !== id)
+  writePapersIndex(filtered)
+}
+
+async function findOrCreatePaper(arxivId) {
+  const existing = readPaper(arxivId)
+  if (existing) return existing
+
+  const meta = await fetchArxivMetadata(arxivId)
+  const now = new Date().toISOString()
+
+  const paper = {
+    id: arxivId,
+    title: meta?.title ?? `arXiv:${arxivId}`,
+    authors: meta?.authors ?? [],
+    abstract: meta?.abstract ?? '',
+    publishedDate: meta?.publishedDate ?? null,
+    updatedDate: meta?.updatedDate ?? null,
+    categories: meta?.categories ?? [],
+    doi: meta?.doi ?? null,
+    pdfUrl: meta?.pdfUrl ?? `https://arxiv.org/pdf/${arxivId}`,
+    extraction: null,
+    tags: [],
+    notes: '',
+    rating: null,
+    readStatus: 'unread',
+    references: [],
+    createdAt: now,
+    updatedAt: now,
+  }
+
+  writePaper(paper)
+  return paper
 }
 
 function extractTableEntries(html) {
@@ -258,6 +405,680 @@ function tableToBars(rows) {
 
 app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' })
+})
+
+// --- Projects CRUD ---
+
+function readProject(id) {
+  const filePath = path.join(dataDir, `${id}.json`)
+  const raw = fs.readFileSync(filePath, 'utf8')
+  return JSON.parse(raw)
+}
+
+function writeProject(project) {
+  const filePath = path.join(dataDir, `${project.id}.json`)
+  fs.writeFileSync(filePath, JSON.stringify(project, null, 2), 'utf8')
+}
+
+function listProjects() {
+  const files = fs.readdirSync(dataDir).filter((f) => f.endsWith('.json'))
+  return files.map((f) => {
+    const raw = fs.readFileSync(path.join(dataDir, f), 'utf8')
+    return JSON.parse(raw)
+  })
+}
+
+app.get('/api/projects', (_request, response) => {
+  try {
+    const projects = listProjects()
+    projects.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+    return response.json({ projects })
+  } catch (error) {
+    return response.status(500).json({ error: error.message })
+  }
+})
+
+app.post('/api/projects', (request, response) => {
+  try {
+    const { title, description } = request.body
+    if (!title || typeof title !== 'string') {
+      return response.status(400).json({ error: 'Title is required.' })
+    }
+
+    const now = new Date().toISOString()
+    const project = {
+      id: crypto.randomUUID(),
+      title: title.trim(),
+      description: (description || '').trim(),
+      status: 'active',
+      meetings: [],
+      slides: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    writeProject(project)
+    return response.status(201).json(project)
+  } catch (error) {
+    return response.status(500).json({ error: error.message })
+  }
+})
+
+app.get('/api/projects/:id', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    return response.json(project)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.put('/api/projects/:id', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const { title, description, status, slides } = request.body
+
+    if (title !== undefined) project.title = title.trim()
+    if (description !== undefined) project.description = description.trim()
+    if (status !== undefined) project.status = status
+    if (slides !== undefined) project.slides = slides
+    if (!project.meetings) project.meetings = []
+    project.updatedAt = new Date().toISOString()
+
+    writeProject(project)
+    return response.json(project)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.delete('/api/projects/:id', (request, response) => {
+  try {
+    const filePath = path.join(dataDir, `${request.params.id}.json`)
+    fs.unlinkSync(filePath)
+    return response.json({ deleted: true })
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+// --- Slides CRUD ---
+
+const DEFAULT_SLIDE_HTML = `<div class="slide">
+  <h1>Untitled Slide</h1>
+  <div class="slide-body">
+    <p>Content goes here</p>
+  </div>
+</div>`
+
+app.post('/api/projects/:id/slides', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const { title, htmlContent, insertAfter } = request.body
+
+    const now = new Date().toISOString()
+    const slide = {
+      id: crypto.randomUUID(),
+      order: project.slides.length,
+      title: (title || 'Untitled Slide').trim(),
+      htmlContent: htmlContent || DEFAULT_SLIDE_HTML,
+      speakerNotes: '',
+      annotations: [],
+      media: [],
+      arxivChart: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    if (insertAfter !== undefined) {
+      const afterIndex = project.slides.findIndex((s) => s.id === insertAfter)
+      const insertIndex = afterIndex >= 0 ? afterIndex + 1 : project.slides.length
+      project.slides.splice(insertIndex, 0, slide)
+    } else {
+      project.slides.push(slide)
+    }
+
+    project.slides.forEach((s, i) => { s.order = i })
+    project.updatedAt = now
+    writeProject(project)
+
+    return response.status(201).json(slide)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.put('/api/projects/:id/slides/:slideId', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const slide = project.slides.find((s) => s.id === request.params.slideId)
+    if (!slide) {
+      return response.status(404).json({ error: 'Slide not found.' })
+    }
+
+    const { title, htmlContent, speakerNotes, annotations, arxivChart } = request.body
+
+    if (title !== undefined) slide.title = title.trim()
+    if (htmlContent !== undefined) slide.htmlContent = htmlContent
+    if (speakerNotes !== undefined) slide.speakerNotes = speakerNotes
+    if (annotations !== undefined) slide.annotations = annotations
+    if (arxivChart !== undefined) slide.arxivChart = arxivChart
+    slide.updatedAt = new Date().toISOString()
+    project.updatedAt = slide.updatedAt
+
+    writeProject(project)
+    return response.json(slide)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.delete('/api/projects/:id/slides/:slideId', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const index = project.slides.findIndex((s) => s.id === request.params.slideId)
+    if (index < 0) {
+      return response.status(404).json({ error: 'Slide not found.' })
+    }
+
+    project.slides.splice(index, 1)
+    project.slides.forEach((s, i) => { s.order = i })
+    project.updatedAt = new Date().toISOString()
+
+    writeProject(project)
+    return response.json({ deleted: true })
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.put('/api/projects/:id/slides/reorder', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const { slideIds } = request.body
+
+    if (!Array.isArray(slideIds)) {
+      return response.status(400).json({ error: 'slideIds array is required.' })
+    }
+
+    const reordered = []
+    for (const id of slideIds) {
+      const slide = project.slides.find((s) => s.id === id)
+      if (!slide) {
+        return response.status(400).json({ error: `Slide ${id} not found.` })
+      }
+      reordered.push(slide)
+    }
+
+    reordered.forEach((s, i) => { s.order = i })
+    project.slides = reordered
+    project.updatedAt = new Date().toISOString()
+
+    writeProject(project)
+    return response.json({ slides: project.slides })
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+// --- Meetings CRUD ---
+
+app.post('/api/projects/:id/meetings', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    if (!project.meetings) project.meetings = []
+    const { title, date, venue } = request.body
+    if (!title || typeof title !== 'string') {
+      return response.status(400).json({ error: 'Title is required.' })
+    }
+
+    const now = new Date().toISOString()
+    const meeting = {
+      id: crypto.randomUUID(),
+      title: title.trim(),
+      date: date || now.split('T')[0],
+      venue: (venue || '').trim(),
+      slides: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    project.meetings.push(meeting)
+    project.updatedAt = now
+    writeProject(project)
+    return response.status(201).json(meeting)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.put('/api/projects/:id/meetings/:mid', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const meeting = (project.meetings || []).find((m) => m.id === request.params.mid)
+    if (!meeting) {
+      return response.status(404).json({ error: 'Meeting not found.' })
+    }
+
+    const { title, date, venue } = request.body
+    if (title !== undefined) meeting.title = title.trim()
+    if (date !== undefined) meeting.date = date
+    if (venue !== undefined) meeting.venue = (venue || '').trim()
+    meeting.updatedAt = new Date().toISOString()
+    project.updatedAt = meeting.updatedAt
+
+    writeProject(project)
+    return response.json(meeting)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.delete('/api/projects/:id/meetings/:mid', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const idx = (project.meetings || []).findIndex((m) => m.id === request.params.mid)
+    if (idx < 0) {
+      return response.status(404).json({ error: 'Meeting not found.' })
+    }
+
+    project.meetings.splice(idx, 1)
+    project.updatedAt = new Date().toISOString()
+    writeProject(project)
+    return response.json({ deleted: true })
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+// --- Meeting Slides CRUD ---
+
+app.post('/api/projects/:id/meetings/:mid/slides', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const meeting = (project.meetings || []).find((m) => m.id === request.params.mid)
+    if (!meeting) {
+      return response.status(404).json({ error: 'Meeting not found.' })
+    }
+
+    const { title, htmlContent } = request.body
+    const now = new Date().toISOString()
+    const slide = {
+      id: crypto.randomUUID(),
+      order: meeting.slides.length,
+      title: (title || 'Untitled Slide').trim(),
+      htmlContent: htmlContent || DEFAULT_SLIDE_HTML,
+      speakerNotes: '',
+      annotations: [],
+      media: [],
+      arxivChart: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    meeting.slides.push(slide)
+    meeting.slides.forEach((s, i) => { s.order = i })
+    meeting.updatedAt = now
+    project.updatedAt = now
+    writeProject(project)
+    return response.status(201).json(slide)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.put('/api/projects/:id/meetings/:mid/slides/:sid', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const meeting = (project.meetings || []).find((m) => m.id === request.params.mid)
+    if (!meeting) {
+      return response.status(404).json({ error: 'Meeting not found.' })
+    }
+    const slide = meeting.slides.find((s) => s.id === request.params.sid)
+    if (!slide) {
+      return response.status(404).json({ error: 'Slide not found.' })
+    }
+
+    const { title, htmlContent, speakerNotes, annotations, arxivChart } = request.body
+    if (title !== undefined) slide.title = title.trim()
+    if (htmlContent !== undefined) slide.htmlContent = htmlContent
+    if (speakerNotes !== undefined) slide.speakerNotes = speakerNotes
+    if (annotations !== undefined) slide.annotations = annotations
+    if (arxivChart !== undefined) slide.arxivChart = arxivChart
+    slide.updatedAt = new Date().toISOString()
+    meeting.updatedAt = slide.updatedAt
+    project.updatedAt = slide.updatedAt
+
+    writeProject(project)
+    return response.json(slide)
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+app.delete('/api/projects/:id/meetings/:mid/slides/:sid', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const meeting = (project.meetings || []).find((m) => m.id === request.params.mid)
+    if (!meeting) {
+      return response.status(404).json({ error: 'Meeting not found.' })
+    }
+    const idx = meeting.slides.findIndex((s) => s.id === request.params.sid)
+    if (idx < 0) {
+      return response.status(404).json({ error: 'Slide not found.' })
+    }
+
+    meeting.slides.splice(idx, 1)
+    meeting.slides.forEach((s, i) => { s.order = i })
+    meeting.updatedAt = new Date().toISOString()
+    project.updatedAt = meeting.updatedAt
+    writeProject(project)
+    return response.json({ deleted: true })
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+// --- Papers CRUD ---
+
+app.get('/api/papers', (request, response) => {
+  try {
+    let index = readPapersIndex()
+    const { q, tag, status, category, sort, order, limit, offset } = request.query
+
+    // Filter
+    if (q) {
+      const query = q.toLowerCase()
+      index = index.filter((p) =>
+        p.title.toLowerCase().includes(query) ||
+        (p.authors || []).some((a) => a.toLowerCase().includes(query))
+      )
+    }
+    if (tag) {
+      const tags = Array.isArray(tag) ? tag : [tag]
+      index = index.filter((p) => tags.some((t) => (p.tags || []).includes(t)))
+    }
+    if (status) {
+      index = index.filter((p) => p.readStatus === status)
+    }
+    if (category) {
+      index = index.filter((p) => (p.categories || []).includes(category))
+    }
+
+    // Sort
+    const sortField = sort || 'createdAt'
+    const sortOrder = order === 'asc' ? 1 : -1
+    index.sort((a, b) => {
+      const va = a[sortField] || ''
+      const vb = b[sortField] || ''
+      return va < vb ? -sortOrder : va > vb ? sortOrder : 0
+    })
+
+    // Paginate
+    const off = Number(offset) || 0
+    const lim = Number(limit) || 50
+    const total = index.length
+    const items = index.slice(off, off + lim)
+
+    return response.json({ papers: items, total })
+  } catch (error) {
+    return response.status(500).json({ error: error.message })
+  }
+})
+
+app.get('/api/papers/:id', (request, response) => {
+  const paper = readPaper(request.params.id)
+  if (!paper) return response.status(404).json({ error: 'Paper not found.' })
+  return response.json(paper)
+})
+
+app.post('/api/papers', async (request, response) => {
+  try {
+    const { url, arxivId: rawId } = request.body
+    const arxivId = rawId ? extractArxivId(rawId) : extractArxivId(url)
+    if (!arxivId) {
+      return response.status(400).json({ error: 'Valid arXiv URL or ID is required.' })
+    }
+
+    const paper = await findOrCreatePaper(arxivId)
+    return response.status(201).json(paper)
+  } catch (error) {
+    return response.status(500).json({ error: error.message })
+  }
+})
+
+app.put('/api/papers/:id', (request, response) => {
+  const paper = readPaper(request.params.id)
+  if (!paper) return response.status(404).json({ error: 'Paper not found.' })
+
+  const { tags, notes, rating, readStatus } = request.body
+  if (tags !== undefined) paper.tags = tags
+  if (notes !== undefined) paper.notes = notes
+  if (rating !== undefined) paper.rating = rating
+  if (readStatus !== undefined) paper.readStatus = readStatus
+  paper.updatedAt = new Date().toISOString()
+
+  writePaper(paper)
+  return response.json(paper)
+})
+
+app.delete('/api/papers/:id', (request, response) => {
+  const paper = readPaper(request.params.id)
+  if (!paper) return response.status(404).json({ error: 'Paper not found.' })
+  deletePaperFile(request.params.id)
+  return response.json({ deleted: true })
+})
+
+app.post('/api/papers/:id/extract', async (request, response) => {
+  try {
+    const paper = readPaper(request.params.id)
+    if (!paper) return response.status(404).json({ error: 'Paper not found.' })
+
+    const ar5ivUrl = `https://ar5iv.org/html/${paper.id}`
+    const ar5ivResponse = await fetch(ar5ivUrl, { headers: { 'user-agent': 'LabFox/0.1' } })
+    if (!ar5ivResponse.ok) {
+      return response.status(502).json({ error: 'Failed to fetch from ar5iv.' })
+    }
+
+    const html = await ar5ivResponse.text()
+    const tableEntries = extractTableEntries(html)
+    const mainTable = selectMainTable(tableEntries)
+
+    if (!mainTable) {
+      paper.extraction = { sourceUrl: ar5ivUrl, mainTable: null, chartData: null, extractedAt: new Date().toISOString(), quality: 'failed' }
+      writePaper(paper)
+      return response.status(404).json({ error: 'No chartable table found.', paper })
+    }
+
+    const chart = tableToBars(mainTable.rows)
+    paper.extraction = {
+      sourceUrl: ar5ivUrl,
+      mainTable: { caption: mainTable.caption || '', rows: mainTable.rows },
+      chartData: { bars: chart.bars, inferredColumns: { label: chart.labelColumn, value: chart.valueColumn } },
+      extractedAt: new Date().toISOString(),
+      quality: 'good',
+    }
+    paper.updatedAt = new Date().toISOString()
+    writePaper(paper)
+
+    return response.json(paper)
+  } catch (error) {
+    return response.status(500).json({ error: error.message })
+  }
+})
+
+app.get('/api/papers/:id/refs', (request, response) => {
+  const paper = readPaper(request.params.id)
+  if (!paper) return response.status(404).json({ error: 'Paper not found.' })
+  return response.json({ references: paper.references || [] })
+})
+
+// --- Media Upload & Serving ---
+
+app.post('/api/projects/:id/media', upload.single('file'), (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    if (!request.file) {
+      return response.status(400).json({ error: 'No file uploaded.' })
+    }
+
+    const mediaRef = {
+      id: crypto.randomUUID(),
+      filename: request.file.originalname,
+      storedPath: `${request.params.id}/${request.file.filename}`,
+      mimeType: request.file.mimetype,
+      size: request.file.size,
+    }
+
+    // If slideId is provided, attach to that slide
+    const { slideId } = request.body
+    if (slideId) {
+      const slide = project.slides.find((s) => s.id === slideId)
+      if (slide) {
+        slide.media.push(mediaRef)
+        slide.updatedAt = new Date().toISOString()
+        project.updatedAt = slide.updatedAt
+        writeProject(project)
+      }
+    }
+
+    return response.status(201).json({
+      ...mediaRef,
+      url: `/api/media/${mediaRef.storedPath}`,
+    })
+  } catch (err) {
+    return response.status(err.message?.includes('allowed') ? 400 : 404).json({
+      error: err.message || 'Upload failed.',
+    })
+  }
+})
+
+app.get('/api/media/:projectId/:filename', (request, response) => {
+  const filePath = path.join(mediaDir, request.params.projectId, request.params.filename)
+
+  if (!filePath.startsWith(mediaDir)) {
+    return response.status(403).json({ error: 'Access denied.' })
+  }
+
+  if (!fs.existsSync(filePath)) {
+    return response.status(404).json({ error: 'File not found.' })
+  }
+
+  return response.sendFile(filePath, {
+    headers: { 'Cache-Control': 'public, max-age=86400' },
+  })
+})
+
+app.delete('/api/projects/:id/media/:mediaId', (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    let found = false
+
+    for (const slide of project.slides) {
+      const idx = slide.media.findIndex((m) => m.id === request.params.mediaId)
+      if (idx >= 0) {
+        const [removed] = slide.media.splice(idx, 1)
+        // Delete file from disk
+        const filePath = path.join(mediaDir, removed.storedPath)
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+        found = true
+        break
+      }
+    }
+
+    if (!found) {
+      return response.status(404).json({ error: 'Media not found.' })
+    }
+
+    project.updatedAt = new Date().toISOString()
+    writeProject(project)
+    return response.json({ deleted: true })
+  } catch {
+    return response.status(404).json({ error: 'Project not found.' })
+  }
+})
+
+// --- arXiv Chart → Slide ---
+
+function barsToChartHtml(data) {
+  const maxVal = Math.max(...data.bars.map((b) => b.value))
+  const barItems = data.bars
+    .map((b) => {
+      const pct = maxVal > 0 ? (b.value / maxVal) * 100 : 0
+      return `    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+      <span style="width:120px;text-align:right;font-size:0.85rem;color:#555;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${b.label}</span>
+      <div style="flex:1;background:#e8e8e8;border-radius:4px;height:24px;overflow:hidden">
+        <div style="width:${pct.toFixed(1)}%;height:100%;background:#4caf50;border-radius:4px;transition:width 0.3s"></div>
+      </div>
+      <span style="width:50px;font-size:0.82rem;font-weight:600;color:#333">${b.value}</span>
+    </div>`
+    })
+    .join('\n')
+
+  return `<div class="slide">
+  <h2>${data.paperTitle}</h2>
+  <p style="font-size:0.82rem;color:#888;margin-bottom:16px">${data.tableCaption} — ${data.inferredColumns.label} vs ${data.inferredColumns.value}</p>
+  <div style="padding:8px 0">
+${barItems}
+  </div>
+</div>`
+}
+
+app.post('/api/projects/:id/slides/:slideId/arxiv', async (request, response) => {
+  try {
+    const project = readProject(request.params.id)
+    const slide = project.slides.find((s) => s.id === request.params.slideId)
+    if (!slide) {
+      return response.status(404).json({ error: 'Slide not found.' })
+    }
+
+    const arxivId = extractArxivId(request.body?.url)
+    if (!arxivId) {
+      return response.status(400).json({ error: 'Invalid arXiv URL or ID.' })
+    }
+
+    const ar5ivUrl = `https://ar5iv.org/html/${arxivId}`
+    const ar5ivResponse = await fetch(ar5ivUrl, { headers: { 'user-agent': 'LabFox/0.1' } })
+    if (!ar5ivResponse.ok) {
+      return response.status(502).json({ error: 'Failed to fetch from ar5iv.' })
+    }
+
+    const html = await ar5ivResponse.text()
+    const tableEntries = extractTableEntries(html)
+    const mainTable = selectMainTable(tableEntries)
+    if (!mainTable) {
+      return response.status(404).json({ error: 'No chartable table found.' })
+    }
+
+    const chart = tableToBars(mainTable.rows)
+    const paperTitle = await fetchArxivTitle(arxivId)
+
+    const chartData = {
+      arxivId,
+      paperTitle: paperTitle ?? `arXiv:${arxivId}`,
+      bars: chart.bars,
+      inferredColumns: {
+        label: chart.labelColumn || '(label)',
+        value: chart.valueColumn || '(value)',
+      },
+    }
+
+    slide.arxivChart = chartData
+    slide.title = chartData.paperTitle.length > 40
+      ? chartData.paperTitle.slice(0, 40) + '...'
+      : chartData.paperTitle
+    slide.htmlContent = barsToChartHtml({
+      ...chartData,
+      tableCaption: mainTable.caption || 'Main numeric table',
+    })
+    slide.updatedAt = new Date().toISOString()
+    project.updatedAt = slide.updatedAt
+
+    writeProject(project)
+    return response.json(slide)
+  } catch (err) {
+    return response.status(500).json({ error: err.message || 'arXiv extraction failed.' })
+  }
 })
 
 app.get('/api/fs/list', async (request, response) => {
