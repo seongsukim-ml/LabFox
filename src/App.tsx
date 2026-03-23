@@ -35,6 +35,15 @@ type FileMeta = {
   modifiedAt: string
 }
 
+type WorkspaceFolder = {
+  name: string
+  path: string
+  createdAt: string
+  modifiedAt: string
+}
+
+type WorkspaceType = 'projects' | 'meetings'
+
 type TreeNode = {
   name: string
   path: string
@@ -164,6 +173,12 @@ function App() {
   const [savingFile, setSavingFile] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(0)
 
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceType>('projects')
+  const [workspaceFolders, setWorkspaceFolders] = useState<WorkspaceFolder[]>([])
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false)
+  const [newFolderName, setNewFolderName] = useState('')
+  const [creatingFolder, setCreatingFolder] = useState(false)
+
   const isDirty = useMemo(
     () => selectedFile.length > 0 && editorValue !== savedValue,
     [editorValue, savedValue, selectedFile],
@@ -275,9 +290,59 @@ function App() {
     }
   }, [editorValue, selectedFile])
 
+  const loadWorkspace = useCallback(async (type: WorkspaceType) => {
+    setLoadingWorkspace(true)
+    try {
+      const result = await requestJson<{ type: string; folders: WorkspaceFolder[] }>(
+        `/api/workspace/list?type=${type}`,
+      )
+      setWorkspaceFolders(result.folders)
+      setErrorMessage('')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load workspace.'
+      setErrorMessage(message)
+    } finally {
+      setLoadingWorkspace(false)
+    }
+  }, [])
+
+  const createFolder = useCallback(async () => {
+    if (!newFolderName.trim()) return
+
+    setCreatingFolder(true)
+    try {
+      await requestJson('/api/workspace/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: workspaceTab, name: newFolderName.trim() }),
+      })
+      setNewFolderName('')
+      setStatusMessage(`Created ${workspaceTab.slice(0, -1)}: ${newFolderName.trim()}`)
+      void loadWorkspace(workspaceTab)
+      void loadDirectory('')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to create folder.'
+      setErrorMessage(message)
+    } finally {
+      setCreatingFolder(false)
+    }
+  }, [newFolderName, workspaceTab, loadWorkspace, loadDirectory])
+
+  const openWorkspaceFolder = useCallback(
+    (folder: WorkspaceFolder) => {
+      void loadDirectory(folder.path)
+      patchTree('', (root) => ({ ...root, expanded: true }))
+    },
+    [loadDirectory, patchTree],
+  )
+
   useEffect(() => {
     void loadDirectory('')
   }, [loadDirectory])
+
+  useEffect(() => {
+    void loadWorkspace(workspaceTab)
+  }, [workspaceTab, loadWorkspace])
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -407,6 +472,64 @@ function App() {
 
       {statusMessage && <p className="status-message">{statusMessage}</p>}
       {errorMessage && <p className="error-message">{errorMessage}</p>}
+
+      <section className="workspace-bar panel">
+        <div className="workspace-tabs">
+          <button
+            type="button"
+            className={workspaceTab === 'projects' ? 'tab active' : 'tab'}
+            onClick={() => setWorkspaceTab('projects')}
+          >
+            Projects
+          </button>
+          <button
+            type="button"
+            className={workspaceTab === 'meetings' ? 'tab active' : 'tab'}
+            onClick={() => setWorkspaceTab('meetings')}
+          >
+            Meetings
+          </button>
+        </div>
+
+        <div className="workspace-create">
+          <input
+            type="text"
+            placeholder={`New ${workspaceTab.slice(0, -1)} name...`}
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void createFolder()
+            }}
+            disabled={creatingFolder}
+          />
+          <button
+            type="button"
+            className="primary"
+            disabled={!newFolderName.trim() || creatingFolder}
+            onClick={() => void createFolder()}
+          >
+            {creatingFolder ? 'Creating...' : 'Create'}
+          </button>
+        </div>
+
+        <div className="workspace-list">
+          {loadingWorkspace && <span className="meta">Loading...</span>}
+          {!loadingWorkspace && workspaceFolders.length === 0 && (
+            <span className="meta">No {workspaceTab} yet. Create one above.</span>
+          )}
+          {workspaceFolders.map((folder) => (
+            <button
+              key={folder.path}
+              type="button"
+              className="workspace-folder"
+              onClick={() => openWorkspaceFolder(folder)}
+            >
+              <span className="folder-name">{folder.name}</span>
+              <span className="meta">{formatTime(folder.modifiedAt)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <main className="viewer-layout">
         <aside className="panel pane tree-pane">

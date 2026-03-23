@@ -1,100 +1,102 @@
 # LabFox
 
-LabFox is a slide-first tool for AI-assisted research presentations.
-The core principle is simple: **less text, stronger visuals**.
+<p align="center">
+  <img src="images/logo.png" alt="LabFox Logo" width="240" />
+</p>
 
-## Brand Images
+LabFox is a **slide-first web tool** for AI-assisted research presentations.
+Browse, edit, and preview project files — all in one place.
 
-These are the two visual assets used for project branding:
+## Features
 
-![LabFox Research Fox](images/base.png)
-![LabFox Logo](images/logo.png)
-
-## Core Features
-
-- Slide-by-slide annotation
-  - Add agent feedback per slide (`Needs Fix`, `Idea`, `Question`)
-- Image/GIF upload
-  - Upload visual assets and preview immediately
-- Speaker notes with reasoning trace
-  - Keep per-slide reasoning notes
-  - Auto-append trace when generating charts from arXiv
-- arXiv link -> main table inference -> bar chart generation
-  - Pull table content from ar5iv HTML
-  - Infer the main numeric table
-  - Infer label/value columns and render a CSS/HTML bar chart
-- CSS/HTML bar chart + diagram rendering
-  - Uses DOM/CSS rendering (easy to style and customize)
-- Keynote-style optimization
-  - `Optimize for keynote style` button compresses long text
+| Feature | Description |
+|---------|-------------|
+| File browser | Tree-based navigation of all project files |
+| Code editor | In-browser editing with save (Ctrl/Cmd+S) |
+| HTML preview | Live preview pane for `.html` files, auto-refreshes on save |
+| Project & Meeting folders | Organize work into separate project / meeting directories |
+| arXiv chart generation | Paste an arXiv URL to extract tables and render bar charts |
+| Slide annotations | Per-slide agent feedback (`Needs Fix`, `Idea`, `Question`) |
+| Speaker notes | Reasoning traces auto-appended on chart generation |
 
 ## Tech Stack
 
-- Frontend: React + TypeScript + Vite
-- Backend: Express + Cheerio
-- Data sources: arXiv API (title), ar5iv HTML (table extraction)
+- **Frontend:** React 19 + TypeScript + Vite 8
+- **Backend:** Express 5 + Cheerio
+- **Data:** arXiv API (title), ar5iv HTML (table extraction)
 
-## Local Development
+## Getting Started
 
 ```bash
+# Install dependencies
 npm install
+
+# Start dev servers (frontend + API concurrently)
 npm run dev
 ```
 
-- Frontend: `http://localhost:5173`
-- API: `http://localhost:8787`
+- Frontend: http://localhost:5173
+- API: http://localhost:8787
 
-Production build/run:
+### Production
 
 ```bash
 npm run build
-npm run start
+npm run start    # serves built frontend + API on :8787
 ```
 
-## API
+## Project Structure
 
-### `POST /api/arxiv/extract`
-
-Request body:
-
-```json
-{
-  "url": "https://arxiv.org/abs/1706.03762"
-}
+```
+LabFox/
+├── server/
+│   └── index.js          # Express API server
+├── src/
+│   ├── App.tsx            # Main React application
+│   ├── App.css            # Application styles
+│   ├── index.css          # Global styles & CSS variables
+│   └── main.tsx           # Entry point
+├── workspace/             # Managed project & meeting folders
+│   ├── projects/          # Per-project folders
+│   └── meetings/          # Per-meeting folders
+├── images/                # Brand assets (logo, base)
+├── public/                # Static assets (favicon, icons)
+└── skills/                # Claude skill definitions
 ```
 
-Sample response:
+## API Reference
 
-```json
-{
-  "arxivId": "1706.03762",
-  "paperTitle": "Attention Is All You Need",
-  "sourceUrl": "https://ar5iv.org/html/1706.03762",
-  "tableCaption": "Table 2: ...",
-  "bars": [
-    { "label": "Base", "value": 27.3 },
-    { "label": "Big", "value": 28.4 }
-  ],
-  "inferredColumns": {
-    "label": "Model",
-    "value": "BLEU"
-  }
-}
+### Health check
+
+```
+GET /api/health
 ```
 
-## Publish to GitHub
+### Filesystem
 
-```bash
-git init
-git add .
-git commit -m "feat: bootstrap LabFox slide tooling"
-git branch -M main
-git remote add origin https://github.com/<your-id>/LabFox.git
-git push -u origin main
+```
+GET  /api/fs/list?dir=<path>       # List directory contents
+GET  /api/fs/file?path=<path>      # Read a file
+PUT  /api/fs/file                   # Save a file  { path, content }
 ```
 
-## Current Limitations
+### Workspace (Projects & Meetings)
 
-- Some papers are not available as clean ar5iv HTML.
-- Main-table inference may fail on complex table layouts.
-- Only JSON export is implemented now (PPTX/PDF export is not yet included).
+```
+GET  /api/workspace/list?type=projects|meetings   # List folders
+POST /api/workspace/create                         # Create folder  { type, name }
+```
+
+### arXiv extraction
+
+```
+POST /api/arxiv/extract             # { url: "https://arxiv.org/abs/<id>" }
+```
+
+Returns inferred bar chart data (`bars`, `inferredColumns`, `paperTitle`, `tableCaption`).
+
+## Limitations
+
+- Some arXiv papers lack clean ar5iv HTML, so table extraction may fail.
+- Main-table inference can miss complex or multi-level table layouts.
+- Export is JSON-only for now (PPTX/PDF export not yet available).

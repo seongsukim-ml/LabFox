@@ -256,8 +256,99 @@ function tableToBars(rows) {
   }
 }
 
+const WORKSPACE_DIR = path.join(projectRoot, 'workspace')
+const WORKSPACE_TYPES = ['projects', 'meetings']
+
+function ensureWorkspaceDirs() {
+  if (!fs.existsSync(WORKSPACE_DIR)) {
+    fs.mkdirSync(WORKSPACE_DIR)
+  }
+  for (const type of WORKSPACE_TYPES) {
+    const dir = path.join(WORKSPACE_DIR, type)
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir)
+    }
+  }
+}
+
+ensureWorkspaceDirs()
+
 app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' })
+})
+
+app.get('/api/workspace/list', async (request, response) => {
+  try {
+    const type = typeof request.query.type === 'string' ? request.query.type : ''
+    if (!WORKSPACE_TYPES.includes(type)) {
+      return response.status(400).json({
+        error: `Invalid type. Must be one of: ${WORKSPACE_TYPES.join(', ')}`,
+      })
+    }
+
+    const dir = path.join(WORKSPACE_DIR, type)
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    const folders = []
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const stat = await fs.promises.stat(path.join(dir, entry.name))
+      folders.push({
+        name: entry.name,
+        path: `workspace/${type}/${entry.name}`,
+        createdAt: stat.birthtime.toISOString(),
+        modifiedAt: stat.mtime.toISOString(),
+      })
+    }
+
+    folders.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
+
+    return response.json({ type, folders })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    return response.status(500).json({ error: message })
+  }
+})
+
+app.post('/api/workspace/create', async (request, response) => {
+  try {
+    const type = typeof request.body?.type === 'string' ? request.body.type : ''
+    const name = typeof request.body?.name === 'string' ? request.body.name.trim() : ''
+
+    if (!WORKSPACE_TYPES.includes(type)) {
+      return response.status(400).json({
+        error: `Invalid type. Must be one of: ${WORKSPACE_TYPES.join(', ')}`,
+      })
+    }
+
+    if (!name || /[/\\<>:"|?*]/.test(name)) {
+      return response.status(400).json({
+        error: 'Invalid folder name.',
+      })
+    }
+
+    const dir = path.join(WORKSPACE_DIR, type, name)
+
+    if (fs.existsSync(dir)) {
+      return response.status(409).json({
+        error: 'A folder with this name already exists.',
+      })
+    }
+
+    await fs.promises.mkdir(dir, { recursive: true })
+    const stat = await fs.promises.stat(dir)
+
+    return response.json({
+      name,
+      path: `workspace/${type}/${name}`,
+      createdAt: stat.birthtime.toISOString(),
+      modifiedAt: stat.mtime.toISOString(),
+      created: true,
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    return response.status(500).json({ error: message })
+  }
 })
 
 app.get('/api/fs/list', async (request, response) => {

@@ -246,6 +246,97 @@ button.primary {
   min-height: 220px;
 }
 
+/* Workspace bar */
+.workspace-bar {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.workspace-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.tab {
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 14px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.tab:hover {
+  transform: none;
+  background: color-mix(in oklab, var(--accent-soft) 12%, transparent 88%);
+}
+
+.tab.active {
+  background: linear-gradient(120deg, var(--accent), var(--accent-soft));
+  border-color: transparent;
+  color: var(--ink-strong);
+  font-weight: 700;
+}
+
+.workspace-create {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.workspace-create input {
+  font: inherit;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: #fff;
+  padding: 7px 10px;
+  font-size: 0.88rem;
+  color: var(--ink-strong);
+  width: 200px;
+}
+
+.workspace-create input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.workspace-list {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid color-mix(in oklab, var(--line-soft) 60%, white 40%);
+  border-radius: 10px;
+  background: #fffdf8;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.workspace-folder:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line-soft) 50%);
+}
+
+.folder-name {
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
 @media (max-width: 1200px) {
   .viewer-layout {
     grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
